@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>License Hub — Dashboard</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main id="login-view" class="login-shell is-hidden">
+      <section class="login-card">
+        <div class="brand-mark brand-mark-large">L</div>
+        <p class="eyebrow">LICENSE MANAGEMENT</p>
+        <h1>Selamat datang kembali</h1>
+        <p class="muted">Masuk untuk mengelola lisensi aplikasi Anda.</p>
+        <form id="login-form" class="stack-form">
+          <label>Username<input name="username" autocomplete="username" required autofocus></label>
+          <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+          <button class="button button-primary button-wide" type="submit">Masuk ke dashboard <span aria-hidden="true">→</span></button>
+          <p id="login-error" class="form-error" role="alert"></p>
+        </form>
+        <div class="login-foot"><span class="status-dot"></span> Akses dashboard terlindungi</div>
+      </section>
+      <div class="login-decoration decoration-one"></div>
+      <div class="login-decoration decoration-two"></div>
+    </main>
+
+    <div id="app-view" class="app-shell is-hidden">
+      <aside class="sidebar">
+        <a class="brand" href="#" aria-label="License Hub beranda">
+          <span class="brand-mark">L</span>
+          <span class="brand-copy"><strong>license<span>hub</span></strong><small>CONTROL CENTER</small></span>
+        </a>
+        <div class="sidebar-label">WORKSPACE</div>
+        <nav class="main-nav" aria-label="Navigasi utama">
+          <button class="nav-link is-active" data-page="overview"><span class="nav-icon">◫</span> Ringkasan</button>
+          <button class="nav-link" data-page="licenses"><span class="nav-icon">▤</span> Lisensi Pelanggan</button>
+          <button class="nav-link" data-page="applications"><span class="nav-icon">▦</span> Daftar Aplikasi</button>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="help-card">
+            <div class="help-icon">✦</div>
+            <strong>Butuh bantuan?</strong>
+            <p>Kelola license key dan akses aplikasi Anda dari satu tempat.</p>
+          </div>
+          <button id="logout-button" class="profile-button">
+            <span class="avatar">A</span>
+            <span class="profile-copy"><strong>Administrator</strong><small>Admin workspace</small></span>
+            <span class="logout-icon" aria-hidden="true">↗</span>
+          </button>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <header class="topbar">
+          <div class="mobile-brand"><span class="brand-mark">L</span><strong>license<span>hub</span></strong></div>
+          <div class="breadcrumb"><span>Workspace</span><b>/</b><strong id="breadcrumb-current">Ringkasan</strong></div>
+          <div class="topbar-actions">
+            <label class="app-filter"><span>Aplikasi</span>
+              <select id="global-app-filter" aria-label="Filter aplikasi">
+                <option value="">Semua Aplikasi</option>
+              </select>
+            </label>
+            <div class="top-avatar">A</div>
+          </div>
+        </header>
+
+        <div class="content-area">
+          <section id="page-overview" class="page-section">
+            <div class="page-heading heading-overview">
+              <div><p class="eyebrow">OVERVIEW</p><h1>Ringkasan dashboard</h1><p class="muted">Pantau semua lisensi dan aplikasi Anda.</p></div>
+              <button class="button button-primary" data-action="generate"><span class="button-plus">＋</span> Generate Lisensi</button>
+            </div>
+            <div class="stat-grid">
+              <article class="stat-card">
+                <div class="stat-top"><span class="stat-icon icon-violet">▦</span><span class="stat-label">Total Aplikasi</span></div>
+                <strong id="stat-apps" class="stat-value">—</strong><span class="stat-foot">Aplikasi terdaftar</span>
+              </article>
+              <article class="stat-card">
+                <div class="stat-top"><span class="stat-icon icon-blue">♙</span><span class="stat-label">Total Pelanggan</span></div>
+                <strong id="stat-clients" class="stat-value">—</strong><span class="stat-foot">Pelanggan terdaftar</span>
+              </article>
+              <article class="stat-card">
+                <div class="stat-top"><span class="stat-icon icon-green">✓</span><span class="stat-label">Lisensi Aktif</span></div>
+                <strong id="stat-active" class="stat-value">—</strong><span class="stat-foot"><span class="tiny-dot green-dot"></span>Siap digunakan</span>
+              </article>
+              <article class="stat-card">
+                <div class="stat-top"><span class="stat-icon icon-amber">◷</span><span class="stat-label">Segera Expired</span></div>
+                <strong id="stat-expiring" class="stat-value">—</strong><span class="stat-foot">Dalam 14 hari ke depan</span>
+              </article>
+              <article class="stat-card">
+                <div class="stat-top"><span class="stat-icon icon-red">⌁</span><span class="stat-label">Expired</span></div>
+                <strong id="stat-expired" class="stat-value">—</strong><span class="stat-foot">Perlu diperpanjang</span>
+              </article>
+            </div>
+            <section class="panel recent-panel">
+              <div class="panel-heading">
+                <div><h2>Lisensi terbaru</h2><p class="muted">Aktivitas penerbitan lisensi terkini</p></div>
+                <button class="button button-quiet" data-page="licenses">Lihat semua <span aria-hidden="true">→</span></button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Pelanggan</th><th>Aplikasi</th><th>Machine ID</th><th>Paket</th><th>Berlaku sampai</th><th>Status</th></tr></thead>
+                  <tbody id="recent-license-rows"></tbody>
+                </table>
+                <div id="recent-empty" class="empty-state is-hidden"><span class="empty-icon">▤</span><strong>Belum ada lisensi</strong><p>Lisensi yang Anda terbitkan akan muncul di sini.</p><button class="button button-primary" data-action="generate">Generate lisensi</button></div>
+              </div>
+            </section>
+            <div class="overview-bottom">
+              <section class="panel app-summary-panel">
+                <div class="panel-heading"><div><h2>Aplikasi Anda</h2><p class="muted">Ringkasan aplikasi terdaftar</p></div><button class="text-button" data-page="applications">Kelola <span aria-hidden="true">→</span></button></div>
+                <div id="app-summary-list" class="app-summary-list"></div>
+              </section>
+              <section class="panel quick-panel">
+                <span class="quick-glow"></span><span class="quick-icon">✦</span>
+                <p class="eyebrow">QUICK ACTION</p><h2>Siap menerbitkan lisensi baru?</h2>
+                <p class="muted">Buat license key yang aman dan terhubung langsung ke aplikasi pelanggan Anda.</p>
+                <button class="button button-primary" data-action="generate">＋ Buat lisensi baru</button>
+              </section>
+            </div>
+          </section>
+
+          <section id="page-licenses" class="page-section is-hidden">
+            <div class="page-heading">
+              <div><p class="eyebrow">LICENSES</p><h1>Lisensi pelanggan</h1><p class="muted">Kelola, perpanjang, dan cabut akses lisensi.</p></div>
+              <button class="button button-primary" data-action="generate"><span class="button-plus">＋</span> Generate Lisensi</button>
+            </div>
+            <section class="panel licenses-panel">
+              <div class="filter-row">
+                <div class="search-box"><span aria-hidden="true">⌕</span><input id="license-search" type="search" placeholder="Cari nama pelanggan atau machine ID..." autocomplete="off"></div>
+                <select id="license-status-filter" class="select-control" aria-label="Filter status">
+                  <option value="">Semua Status</option><option value="ACTIVE">Aktif</option><option value="EXPIRED">Expired</option><option value="REVOKED">Dicabut</option>
+                </select>
+                <span id="license-count" class="result-count"></span>
+              </div>
+              <div class="table-wrap">
+                <table class="license-table">
+                  <thead><tr><th>Pelanggan</th><th>Aplikasi</th><th>Machine ID</th><th>Paket</th><th>Berlaku sampai</th><th>Status</th><th class="actions-heading">Aksi</th></tr></thead>
+                  <tbody id="license-rows"></tbody>
+                </table>
+                <div id="license-empty" class="empty-state is-hidden"><span class="empty-icon">▤</span><strong>Tidak ada lisensi ditemukan</strong><p>Coba ubah filter atau terbitkan lisensi baru.</p><button class="button button-primary" data-action="generate">Generate lisensi</button></div>
+              </div>
+              <p class="table-note">Menampilkan maksimal 500 lisensi terbaru.</p>
+            </section>
+          </section>
+
+          <section id="page-applications" class="page-section is-hidden">
+            <div class="page-heading">
+              <div><p class="eyebrow">APPLICATIONS</p><h1>Daftar aplikasi</h1><p class="muted">Kelola aplikasi dan konfigurasi secret key masing-masing.</p></div>
+              <button class="button button-primary" data-action="add-app"><span class="button-plus">＋</span> Tambah Aplikasi</button>
+            </div>
+            <div class="info-banner"><span class="info-symbol">i</span><span>Setiap aplikasi memiliki secret key unik. Simpan secret dengan aman dan jangan pernah membagikannya di sisi frontend.</span></div>
+            <div id="applications-grid" class="applications-grid"></div>
+            <div id="apps-empty" class="panel empty-state is-hidden"><span class="empty-icon">▦</span><strong>Belum ada aplikasi</strong><p>Tambahkan aplikasi pertama untuk mulai menerbitkan lisensi.</p><button class="button button-primary" data-action="add-app">＋ Tambah aplikasi</button></div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <dialog id="modal" class="modal"></dialog>
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

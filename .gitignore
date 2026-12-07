@@ -1,0 +1,6 @@
+node_modules/
+.env
+central_licenses.db
+central_licenses.db-shm
+central_licenses.db-wal
+npm-debug.log*
