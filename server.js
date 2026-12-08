@@ -24,9 +24,7 @@ fs.mkdirSync(path.dirname(path.resolve(dbFile)), { recursive: true });
 const db = openDatabase(dbFile);
 const isProduction = process.env.NODE_ENV === "production";
 
-if (isProduction) {
-  app.set("trust proxy", 1);
-}
+app.set("trust proxy", 1);
 
 class SQLiteSessionStore extends session.Store {
   constructor(database) {
@@ -110,8 +108,13 @@ app.use("/api/v1/verify", rateLimit({ windowMs: 60_000, limit: 60 }));
 app.use("/api", (req, res, next) => {
   if (req.method === "GET" || req.method === "HEAD") return next();
   const origin = req.get("origin");
-  if (origin && origin !== `${req.protocol}://${req.get("host")}`) {
-    return res.status(403).json({ error: "Permintaan lintas origin ditolak." });
+  if (origin) {
+    const forwardedProto = req.get("x-forwarded-proto");
+    const protocol = forwardedProto ? forwardedProto.split(",")[0].trim() : req.protocol;
+    const expectedOrigin = `${protocol}://${req.get("host")}`;
+    if (origin !== expectedOrigin) {
+      return res.status(403).json({ error: "Permintaan lintas origin ditolak." });
+    }
   }
   next();
 });
