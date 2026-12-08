@@ -1,6 +1,7 @@
 require("dotenv").config();
 
 const crypto = require("node:crypto");
+const fs = require("node:fs");
 const path = require("node:path");
 const express = require("express");
 const session = require("express-session");
@@ -18,7 +19,9 @@ if (process.env.SESSION_SECRET.length < 32) {
 }
 
 const app = express();
-const db = openDatabase(process.env.DATABASE_PATH || "./central_licenses.db");
+const dbFile = process.env.DATABASE_PATH || process.env.DB_PATH || "./central_licenses.db";
+fs.mkdirSync(path.dirname(path.resolve(dbFile)), { recursive: true });
+const db = openDatabase(dbFile);
 const isProduction = process.env.NODE_ENV === "production";
 
 if (isProduction) {
@@ -526,7 +529,7 @@ app.post("/api/licenses/:id/revoke", requireAdmin, requireCsrf, (req, res) => {
 app.post("/api/licenses/:id/renew", requireAdmin, requireCsrf, (req, res) => {
   const id = parseId(req.params.id, "Lisensi");
   const license = db.prepare(`
-    SELECT l.*, a.app_code, a.app_secret, c.client_name
+    SELECT l.*, a.app_code, a.app_secret, c.client_name, c.no_wa
     FROM issued_licenses l
     JOIN applications a ON a.id = l.app_id
     JOIN clients c ON c.id = l.client_id
@@ -556,6 +559,7 @@ app.post("/api/licenses/:id/renew", requireAdmin, requireCsrf, (req, res) => {
     app_code: license.app_code,
     machine_id: license.machine_id,
     client_name: license.client_name,
+    no_wa: license.no_wa,
     plan_type: license.plan_type,
     issued_at: issuedAt.toISOString(),
     expires_at: expiresAt
@@ -623,8 +627,8 @@ app.use((error, req, res, next) => {
 });
 
 const port = Number(process.env.PORT || 4000);
-const server = app.listen(port, () => {
-  console.log(`License dashboard listening on http://localhost:${port}`);
+const server = app.listen(port, "0.0.0.0", () => {
+  console.log(`License dashboard listening on http://0.0.0.0:${port}`);
 });
 
 function shutdown() {
