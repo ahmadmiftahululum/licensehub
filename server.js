@@ -406,7 +406,7 @@ app.post("/api/licenses", requireAdmin, requireCsrf, (req, res) => {
   const payload = {
     app_code: application.app_code,
     machine_id: machineId,
-    client_name: client.client_name,
+    client_name: clientName,
     no_wa: client.no_wa,
     plan_type: planType,
     issued_at: issuedAt.toISOString(),
@@ -454,6 +454,10 @@ app.patch("/api/licenses/:id", requireAdmin, requireCsrf, (req, res) => {
   const clientId = parseId(req.body.client_id, "Pelanggan");
   const client = db.prepare("SELECT id, client_name, no_wa FROM clients WHERE id = ?").get(clientId);
   if (!client) throw httpError(400, "Pelanggan tidak ditemukan.");
+  const clientName = validText(req.body.client_name, "Nama pelanggan", 160);
+  const picName = optionalText(req.body.pic_name, "Nama PIC", 120);
+  const noWa = optionalText(req.body.no_wa, "Nomor WhatsApp", 40);
+  const alamat = optionalText(req.body.alamat, "Alamat", 500);
 
   const machineId = validText(req.body.machine_id, "Machine ID", 200);
   const planType = validText(req.body.plan_type, "Paket", 20).toUpperCase();
@@ -474,13 +478,19 @@ app.patch("/api/licenses/:id", requireAdmin, requireCsrf, (req, res) => {
     app_code: application.app_code,
     machine_id: machineId,
     client_name: client.client_name,
-    no_wa: client.no_wa,
+    no_wa: noWa,
     plan_type: planType,
     issued_at: issuedAt.toISOString(),
     expires_at: expiresAt
   };
   const licenseKey = createLicenseKey(payload, application.app_secret);
   const notes = optionalText(req.body.notes, "Catatan");
+
+  db.prepare(`
+    UPDATE clients
+    SET client_name = ?, pic_name = ?, no_wa = ?, alamat = ?
+    WHERE id = ?
+  `).run(clientName, picName, noWa, alamat, clientId);
 
   db.prepare(`
     UPDATE issued_licenses
@@ -506,8 +516,8 @@ app.patch("/api/licenses/:id", requireAdmin, requireCsrf, (req, res) => {
       license_key: licenseKey,
       app_code: application.app_code,
       app_name: db.prepare("SELECT app_name FROM applications WHERE id = ?").get(appId).app_name,
-      client_name: client.client_name,
-      no_wa: client.no_wa,
+      client_name: clientName,
+      no_wa: noWa,
       machine_id: machineId,
       plan_type: planType,
       expires_at: expiresAt,

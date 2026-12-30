@@ -156,22 +156,20 @@ async function loadLicenses() {
 function renderLicenses() {
   const rows = state.licenses.map((license) => {
     const shortKey = license.license_key.slice(0, 12);
-    const editButton = license.display_status === "REVOKED" ? "" :
-      `<button class="icon-button" data-action="edit-license" data-id="${license.id}" title="Edit lisensi">Edit</button>`;
     const renewButton = license.display_status === "REVOKED" ? "" :
-      `<button class="icon-button" data-action="renew-license" data-id="${license.id}" title="Perpanjang">Renew</button>`;
+      `<button class="icon-button" data-action="renew-license" data-id="${license.id}" title="Perpanjang lisensi">Renew</button>`;
     const revokeButton = license.display_status === "REVOKED" ? "" :
       `<button class="icon-button danger" data-action="revoke-license" data-id="${license.id}" title="Cabut lisensi">Cabut</button>`;
     const deleteButton =
       `<button class="icon-button danger" data-action="delete-license" data-id="${license.id}" title="Hapus lisensi">Hapus</button>`;
-    return `<tr>
+    return `<tr class="license-row" data-license-id="${license.id}" tabindex="0" title="Klik untuk mengedit lisensi">
       <td><div class="client-cell">${clientIdentity(license.client_name)}<span class="license-key-short">${escapeHtml(shortKey)}…</span></div></td>
       <td><span class="app-pill">${escapeHtml(license.app_code)}</span></td>
       <td class="machine-cell">${escapeHtml(license.machine_id)}</td>
       <td><span class="plan-pill">${escapeHtml(license.plan_type)}</span></td>
       <td>${formatDate(license.expires_at)}</td>
       <td>${statusBadge(license.display_status)}</td>
-      <td><div class="row-actions">${editButton}<button class="icon-button" data-action="copy-license" data-id="${license.id}" title="Salin key">Salin</button>${renewButton}${revokeButton}${deleteButton}</div></td>
+      <td><div class="row-actions"><button class="icon-button" data-action="copy-license" data-id="${license.id}" title="Salin license key">Salin</button>${renewButton}${revokeButton}${deleteButton}</div></td>
     </tr>`;
   });
   $("#license-rows").innerHTML = rows.join("");
@@ -304,6 +302,7 @@ async function editLicense(id) {
   try {
     const { clients } = await api("/api/clients");
     state.clients = clients;
+    const selectedClient = clients.find((item) => String(item.id) === String(license.client_id)) || {};
     const availableApps = state.applications.filter(
       (application) => application.is_active || application.id === license.app_id,
     );
@@ -317,7 +316,16 @@ async function editLicense(id) {
           <label>Pelanggan<select name="client_id" required>${clients.map((item) =>
             `<option value="${item.id}" ${String(item.id) === String(license.client_id) ? "selected" : ""}>${escapeHtml(item.client_name)}</option>`).join("")}</select></label>
         </div>
+        <div class="form-grid">
+          <label>Nama pelanggan<input name="client_name" maxlength="160" value="${escapeHtml(selectedClient.client_name || license.client_name)}" required></label>
+          <label>Nama PIC<input name="pic_name" maxlength="120" value="${escapeHtml(selectedClient.pic_name || "")}"></label>
+          <label>Nomor WhatsApp<input name="no_wa" maxlength="40" value="${escapeHtml(selectedClient.no_wa || license.no_wa || "")}"></label>
+          <label>Alamat<input name="alamat" maxlength="500" value="${escapeHtml(selectedClient.alamat || "")}"></label>
+        </div>
         <label>Machine ID<input name="machine_id" maxlength="200" value="${escapeHtml(license.machine_id)}" required></label>
+        <label>License key<input id="edit-license-key" value="${escapeHtml(license.license_key)}" readonly>
+          <button type="button" id="copy-edit-license-key" class="text-button" style="justify-self:start">Salin license key</button>
+        </label>
         <div class="form-grid">
           <label>Paket lisensi<select id="edit-plan-select" name="plan_type" required>
             <option value="TRIAL" ${license.plan_type === "TRIAL" ? "selected" : ""}>Trial — 14 hari</option>
@@ -340,6 +348,23 @@ async function editLicense(id) {
       const custom = event.target.value === "CUSTOM";
       $("#edit-custom-expiry-label").classList.toggle("is-hidden", !custom);
       $('input[name="expires_at"]').required = custom;
+    });
+    $('select[name="client_id"]').addEventListener("change", (event) => {
+      const client = state.clients.find((item) => String(item.id) === event.target.value);
+      if (!client) return;
+      $('input[name="client_name"]').value = client.client_name || "";
+      $('input[name="pic_name"]').value = client.pic_name || "";
+      $('input[name="no_wa"]').value = client.no_wa || "";
+      $('input[name="alamat"]').value = client.alamat || "";
+    });
+    $("#copy-edit-license-key").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText($("#edit-license-key").value);
+        toast("License key berhasil disalin.");
+      } catch {
+        $("#edit-license-key").select();
+        toast("Blok dan salin license key secara manual.", true);
+      }
     });
     $("#license-edit-form").addEventListener("submit", submitLicenseEditForm);
   } catch (error) {
@@ -481,6 +506,11 @@ async function copyLicense(id) {
 }
 
 document.addEventListener("click", async (event) => {
+  const licenseRow = event.target.closest(".license-row");
+  if (licenseRow && !event.target.closest("[data-action]")) {
+    editLicense(licenseRow.dataset.licenseId);
+    return;
+  }
   const pageButton = event.target.closest("[data-page]");
   if (pageButton) {
     setPage(pageButton.dataset.page);
@@ -514,9 +544,16 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "renew-license") handleRenew(id);
   if (action === "revoke-license") revokeLicense(id);
-  if (action === "edit-license") editLicense(id);
   if (action === "delete-license") deleteLicense(id);
   if (action === "copy-license") copyLicense(id);
+});
+
+document.addEventListener("keydown", (event) => {
+  if ((event.key !== "Enter" && event.key !== " ") || event.target.closest("[data-action]")) return;
+  const licenseRow = event.target.closest(".license-row");
+  if (!licenseRow) return;
+  event.preventDefault();
+  editLicense(licenseRow.dataset.licenseId);
 });
 
 $("#login-form").addEventListener("submit", async (event) => {
