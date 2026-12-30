@@ -330,6 +330,14 @@ button {
   background: var(--primary-dark);
   transform: translateY(-1px);
 }
+.button-danger {
+  background: #d34b60;
+  color: #fff;
+}
+.button-danger:hover {
+  background: #bd3c52;
+  transform: translateY(-1px);
+}
 .button-quiet {
   background: #fff;
   border-color: #e9ebf1;
@@ -1025,6 +1033,22 @@ tbody tr:last-child td {
   gap: 8px;
   justify-content: flex-end;
   margin-top: 5px;
+}
+.confirm-modal {
+  width: 100%;
+}
+.modal.confirm-dialog {
+  max-width: min(390px, calc(100vw - 28px));
+  width: 100%;
+}
+.confirm-modal .modal-heading {
+  margin-bottom: 36px;
+}
+.confirm-modal .modal-heading h2 {
+  margin-bottom: 12px;
+}
+.confirm-modal .modal-content {
+  padding: 20px;
 }
 .secondary-button {
   align-items: center;

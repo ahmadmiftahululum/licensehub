@@ -186,6 +186,7 @@ function renderLicenses() {
 function openModal(content) {
   const modal = $("#modal");
   modal.innerHTML = content;
+  modal.classList.remove("confirm-dialog");
   modal.showModal();
 }
 
@@ -197,6 +198,27 @@ $("#modal").addEventListener("click", (event) => {
 
 function modalHeader(title, subtitle) {
   return `<div class="modal-heading"><div><h2>${title}</h2><p>${subtitle}</p></div><button type="button" class="modal-close-button modal-cancel" aria-label="Tutup">×</button></div>`;
+}
+
+function confirmAction({ title, message, confirmText = "Lanjutkan", danger = false }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (confirmed) => {
+      if (settled) return;
+      settled = true;
+      $("#modal").close();
+      resolve(confirmed);
+    };
+    openModal(`<div class="modal-content confirm-modal">${modalHeader(title, message)}
+      <div class="modal-actions">
+        <button type="button" class="secondary-button confirm-cancel">Batal</button>
+        <button type="button" class="button ${danger ? "button-danger" : "button-primary"} confirm-submit">${escapeHtml(confirmText)}</button>
+      </div></div>`);
+    $("#modal").classList.add("confirm-dialog");
+    $(".confirm-cancel").addEventListener("click", () => finish(false));
+    $(".confirm-submit").addEventListener("click", () => finish(true));
+    $("#modal").addEventListener("close", () => finish(false), { once: true });
+  });
 }
 
 function openAppModal(application = null) {
@@ -515,7 +537,13 @@ async function handleRenew(id) {
 }
 
 async function revokeLicense(id) {
-  if (!window.confirm("Cabut lisensi ini? Akses aplikasi akan ditolak pada verifikasi berikutnya.")) return;
+  const confirmed = await confirmAction({
+    title: "Cabut lisensi",
+    message: "Akses aplikasi akan ditolak pada verifikasi berikutnya.",
+    confirmText: "Cabut lisensi",
+    danger: true,
+  });
+  if (!confirmed) return;
   try {
     await api(`/api/licenses/${id}/revoke`, { method: "POST", body: "{}" });
     await Promise.all([loadLicenses(), loadDashboard()]);
@@ -524,7 +552,12 @@ async function revokeLicense(id) {
 }
 
 async function reactivateLicense(id) {
-  if (!window.confirm("Aktifkan kembali lisensi ini? Key lama kembali dapat digunakan.")) return;
+  const confirmed = await confirmAction({
+    title: "Aktifkan lisensi",
+    message: "Key lama akan kembali dapat digunakan.",
+    confirmText: "Aktifkan",
+  });
+  if (!confirmed) return;
   try {
     await api(`/api/licenses/${id}/reactivate`, { method: "POST", body: "{}" });
     await Promise.all([loadLicenses(), loadDashboard()]);
@@ -535,7 +568,13 @@ async function reactivateLicense(id) {
 async function deleteLicense(id) {
   const license = state.licenses.find((item) => String(item.id) === String(id));
   if (!license) return;
-  if (!window.confirm(`Hapus lisensi ${license.client_name} secara permanen? Key ini langsung tidak dapat digunakan lagi.`)) return;
+  const confirmed = await confirmAction({
+    title: "Hapus lisensi",
+    message: `Hapus lisensi ${license.client_name} secara permanen? Key ini langsung tidak dapat digunakan lagi.`,
+    confirmText: "Hapus lisensi",
+    danger: true,
+  });
+  if (!confirmed) return;
   try {
     await api(`/api/licenses/${id}`, { method: "DELETE" });
     await Promise.all([loadLicenses(), loadDashboard(), loadApplications()]);
@@ -582,7 +621,13 @@ document.addEventListener("click", async (event) => {
     } catch (error) { toast(error.message, true); }
   }
   if (action === "delete-app") {
-    if (!window.confirm("Hapus aplikasi ini? Aplikasi yang sudah memiliki lisensi tidak dapat dihapus.")) return;
+    const confirmed = await confirmAction({
+      title: "Hapus aplikasi",
+      message: "Aplikasi yang sudah memiliki lisensi tidak dapat dihapus.",
+      confirmText: "Hapus aplikasi",
+      danger: true,
+    });
+    if (!confirmed) return;
     try {
       await api(`/api/apps/${id}`, { method: "DELETE" });
       await Promise.all([loadApplications(), loadDashboard()]);
