@@ -157,16 +157,13 @@ function renderLicenses() {
   const rows = state.licenses.map((license) => {
     const shortKey = license.license_key.slice(0, 12);
     const isRevoked = license.display_status === "REVOKED";
-    const reactivateButton = isRevoked ?
-      `<button class="icon-button" data-action="reactivate-license" data-id="${license.id}" title="Aktifkan kembali lisensi">Aktifkan</button>` : "";
-    const copyButton = isRevoked ? "" :
-      `<button class="icon-button" data-action="copy-license" data-id="${license.id}" title="Salin license key">Salin</button>`;
-    const renewButton =
-      `<button class="icon-button" data-action="renew-license" data-id="${license.id}" title="${isRevoked ? "Perpanjang dan aktifkan kembali lisensi" : "Perpanjang lisensi"}">Renew</button>`;
-    const revokeButton = isRevoked ? "" :
-      `<button class="icon-button danger" data-action="revoke-license" data-id="${license.id}" title="Cabut lisensi">Cabut</button>`;
-    const deleteButton =
-      `<button class="icon-button danger" data-action="delete-license" data-id="${license.id}" title="Hapus lisensi">Hapus</button>`;
+    const availableActions = [
+      isRevoked ? "" : `<option value="copy-license">Salin key</option>`,
+      isRevoked ? `<option value="reactivate-license">Aktifkan lisensi</option>` : "",
+      `<option value="renew-license">${isRevoked ? "Renew & aktifkan" : "Renew lisensi"}</option>`,
+      isRevoked ? "" : `<option value="revoke-license">Cabut lisensi</option>`,
+      `<option value="delete-license">Hapus lisensi</option>`,
+    ].join("");
     return `<tr class="license-row" data-license-id="${license.id}" tabindex="0" title="Klik untuk mengedit lisensi">
       <td><div class="client-cell">${clientIdentity(license.client_name)}<span class="license-key-short">${escapeHtml(shortKey)}…</span></div></td>
       <td><span class="app-pill">${escapeHtml(license.app_code)}</span></td>
@@ -174,7 +171,12 @@ function renderLicenses() {
       <td><span class="plan-pill">${escapeHtml(license.plan_type)}</span></td>
       <td>${formatDate(license.expires_at)}</td>
       <td>${statusBadge(license.display_status)}</td>
-      <td><div class="row-actions">${copyButton}${reactivateButton}${renewButton}${revokeButton}${deleteButton}</div></td>
+      <td><div class="row-actions">
+        <select class="action-select" data-license-id="${license.id}" aria-label="Aksi lisensi">
+          <option value="" selected disabled>Aksi</option>
+          ${availableActions}
+        </select>
+      </div></td>
     </tr>`;
   });
   $("#license-rows").innerHTML = rows.join("");
@@ -593,7 +595,7 @@ async function copyLicense(id) {
 
 document.addEventListener("click", async (event) => {
   const licenseRow = event.target.closest(".license-row");
-  if (licenseRow && !event.target.closest("[data-action]")) {
+  if (licenseRow && !event.target.closest("[data-action], .action-select")) {
     editLicense(licenseRow.dataset.licenseId);
     return;
   }
@@ -641,8 +643,21 @@ document.addEventListener("click", async (event) => {
   if (action === "copy-license") copyLicense(id);
 });
 
+document.addEventListener("change", (event) => {
+  const select = event.target.closest(".action-select");
+  if (!select) return;
+  const action = select.value;
+  const id = select.dataset.licenseId;
+  select.value = "";
+  if (action === "renew-license") handleRenew(id);
+  if (action === "revoke-license") revokeLicense(id);
+  if (action === "reactivate-license") reactivateLicense(id);
+  if (action === "delete-license") deleteLicense(id);
+  if (action === "copy-license") copyLicense(id);
+});
+
 document.addEventListener("keydown", (event) => {
-  if ((event.key !== "Enter" && event.key !== " ") || event.target.closest("[data-action]")) return;
+  if ((event.key !== "Enter" && event.key !== " ") || event.target.closest("[data-action], .action-select")) return;
   const licenseRow = event.target.closest(".license-row");
   if (!licenseRow) return;
   event.preventDefault();

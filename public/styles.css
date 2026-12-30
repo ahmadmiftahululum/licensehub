@@ -735,6 +735,25 @@ tbody tr:last-child td {
 .license-row {
   cursor: pointer;
 }
+.action-select {
+  appearance: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%237c8395' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center, #fff;
+  border: 1px solid #e9ebf1;
+  border-radius: 6px;
+  color: #656d7e;
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 600;
+  height: 27px;
+  max-width: 82px;
+  outline: none;
+  padding: 0 27px 0 9px;
+}
+.action-select:hover,
+.action-select:focus {
+  border-color: #93c5fd;
+  color: var(--primary);
+}
 .license-row:hover {
   background: #f8fbff;
 }
