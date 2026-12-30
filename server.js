@@ -8,6 +8,8 @@ const session = require("express-session");
 const helmet = require("helmet");
 const { rateLimit } = require("express-rate-limit");
 const { openDatabase } = require("./src/database");
+const { SQLiteSessionStore } = require("./src/session-store");
+const { addCalendarDuration, getExpiry, createLicenseKey, licenseStatus } = require("./src/license");
 
 const requiredEnv = ["ADMIN_USERNAME", "ADMIN_PASSWORD", "SESSION_SECRET"];
 const missingEnv = requiredEnv.filter((name) => !process.env[name]);
@@ -24,69 +26,24 @@ fs.mkdirSync(path.dirname(path.resolve(dbFile)), { recursive: true });
 const db = openDatabase(dbFile);
 const isProduction = process.env.NODE_ENV === "production";
 
-app.set("trust proxy", 1);
-
-class SQLiteSessionStore extends session.Store {
-  constructor(database) {
-    super();
-    this.database = database;
-    database.exec(`
-      CREATE TABLE IF NOT EXISTS admin_sessions (
-        sid TEXT PRIMARY KEY,
-        sess TEXT NOT NULL,
-        expired_at INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS admin_sessions_expired_at ON admin_sessions(expired_at);
-    `);
-    this.getStatement = database.prepare("SELECT sess FROM admin_sessions WHERE sid = ? AND expired_at > ?");
-    this.setStatement = database.prepare("INSERT OR REPLACE INTO admin_sessions (sid, sess, expired_at) VALUES (?, ?, ?)");
-    this.destroyStatement = database.prepare("DELETE FROM admin_sessions WHERE sid = ?");
-    this.touchStatement = database.prepare("UPDATE admin_sessions SET expired_at = ? WHERE sid = ?");
-    this.cleanupStatement = database.prepare("DELETE FROM admin_sessions WHERE expired_at <= ?");
-  }
-
-  get(sid, callback) {
-    try {
-      const row = this.getStatement.get(sid, Date.now());
-      callback(null, row ? JSON.parse(row.sess) : null);
-    } catch (error) {
-      callback(error);
-    }
-  }
-
-  set(sid, sess, callback = () => {}) {
-    try {
-      const expiry = sess.cookie?.expires ? new Date(sess.cookie.expires).getTime() : Date.now() + 8 * 60 * 60 * 1000;
-      this.setStatement.run(sid, JSON.stringify(sess), expiry);
-      if (Math.random() < 0.02) this.cleanupStatement.run(Date.now());
-      callback(null);
-    } catch (error) {
-      callback(error);
-    }
-  }
-
-  destroy(sid, callback = () => {}) {
-    try {
-      this.destroyStatement.run(sid);
-      callback(null);
-    } catch (error) {
-      callback(error);
-    }
-  }
-
-  touch(sid, sess, callback = () => {}) {
-    try {
-      const expiry = sess.cookie?.expires ? new Date(sess.cookie.expires).getTime() : Date.now() + 8 * 60 * 60 * 1000;
-      this.touchStatement.run(expiry, sid);
-      callback(null);
-    } catch (error) {
-      callback(error);
-    }
-  }
-}
+app.set("trust proxy", isProduction ? 1 : false);
 
 app.disable("x-powered-by");
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'"],
+      imgSrc: ["'self'", "data:"],
+      connectSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      frameAncestors: ["'self'"],
+      upgradeInsecureRequests: isProduction ? [] : null
+    }
+  }
+}));
 app.use(express.json({ limit: "32kb" }));
 app.use(
   session({
@@ -105,6 +62,13 @@ app.use(
 );
 
 app.use("/api/v1/verify", rateLimit({ windowMs: 60_000, limit: 60 }));
+app.use("/api/auth/login", rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Terlalu banyak percobaan login. Coba lagi setelah beberapa menit." }
+}));
 app.use("/api", (req, res, next) => {
   if (req.method === "GET" || req.method === "HEAD") return next();
   const origin = req.get("origin");
@@ -166,54 +130,10 @@ function httpError(status, message) {
   return error;
 }
 
-function addCalendarDuration(date, months = 0, years = 0) {
-  const result = new Date(date);
-  const day = result.getUTCDate();
-  result.setUTCDate(1);
-  result.setUTCMonth(result.getUTCMonth() + months + years * 12);
-  const lastDay = new Date(Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0)).getUTCDate();
-  result.setUTCDate(Math.min(day, lastDay));
-  return result;
-}
-
-function getExpiry(planType, customExpiry, issuedAt) {
-  switch (planType) {
-    case "TRIAL":
-      return new Date(issuedAt.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
-    case "MONTHLY":
-      return addCalendarDuration(issuedAt, 1).toISOString();
-    case "YEARLY":
-      return addCalendarDuration(issuedAt, 0, 1).toISOString();
-    case "CUSTOM": {
-      const expiry = new Date(customExpiry);
-      if (!customExpiry || Number.isNaN(expiry.getTime()) || expiry <= issuedAt) {
-        throw httpError(400, "Tanggal kedaluwarsa kustom harus berada di masa depan.");
-      }
-      return expiry.toISOString();
-    }
-    case "LIFETIME":
-      return null;
-    default:
-      throw httpError(400, "Paket lisensi tidak valid.");
-  }
-}
-
-function createLicenseKey(payload, secret) {
-  const encodedPayload = Buffer.from(JSON.stringify(payload)).toString("base64url");
-  const signature = crypto.createHmac("sha256", secret).update(encodedPayload).digest("base64url");
-  return `${encodedPayload}.${signature}`;
-}
-
 function parseId(value, label = "ID") {
   const id = Number(value);
   if (!Number.isSafeInteger(id) || id < 1) throw httpError(400, `${label} tidak valid.`);
   return id;
-}
-
-function licenseStatus(license, now = Date.now()) {
-  if (license.status === "REVOKED") return "REVOKED";
-  if (license.expires_at && new Date(license.expires_at).getTime() <= now) return "EXPIRED";
-  return license.status;
 }
 
 app.get("/api/auth/session", ensureCsrf, (req, res) => {
@@ -406,18 +326,18 @@ app.post("/api/licenses", requireAdmin, requireCsrf, (req, res) => {
   const payload = {
     app_code: application.app_code,
     machine_id: machineId,
-    client_name: clientName,
+    client_name: client.client_name,
     no_wa: client.no_wa,
     plan_type: planType,
     issued_at: issuedAt.toISOString(),
     expires_at: expiresAt
   };
   const licenseKey = createLicenseKey(payload, application.app_secret);
-  const result = db.prepare(`
-    INSERT INTO issued_licenses
-      (app_id, client_id, machine_id, plan_type, max_devices, expires_at, license_key, status, notes, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
-  `).run(appId, clientId, machineId, planType, maxDevices, expiresAt, licenseKey, optionalText(req.body.notes, "Catatan"), issuedAt.toISOString());
+  const result = db.transaction(() => db.prepare(`
+      INSERT INTO issued_licenses
+        (app_id, client_id, machine_id, plan_type, max_devices, expires_at, license_key, status, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+    `).run(appId, clientId, machineId, planType, maxDevices, expiresAt, licenseKey, optionalText(req.body.notes, "Catatan"), issuedAt.toISOString()))();
   res.status(201).json({
     license: {
       id: result.lastInsertRowid,
@@ -425,6 +345,7 @@ app.post("/api/licenses", requireAdmin, requireCsrf, (req, res) => {
       app_code: application.app_code,
       app_name: db.prepare("SELECT app_name FROM applications WHERE id = ?").get(appId).app_name,
       client_name: client.client_name,
+      no_wa: client.no_wa,
       machine_id: machineId,
       plan_type: planType,
       expires_at: expiresAt
@@ -486,30 +407,32 @@ app.patch("/api/licenses/:id", requireAdmin, requireCsrf, (req, res) => {
   const licenseKey = createLicenseKey(payload, application.app_secret);
   const notes = optionalText(req.body.notes, "Catatan");
 
-  db.prepare(`
-    UPDATE clients
-    SET client_name = ?, pic_name = ?, no_wa = ?, alamat = ?
-    WHERE id = ?
-  `).run(clientName, picName, noWa, alamat, clientId);
+  db.transaction(() => {
+    db.prepare(`
+      UPDATE clients
+      SET client_name = ?, pic_name = ?, no_wa = ?, alamat = ?
+      WHERE id = ?
+    `).run(clientName, picName, noWa, alamat, clientId);
 
-  db.prepare(`
-    UPDATE issued_licenses
-    SET app_id = ?, client_id = ?, machine_id = ?, plan_type = ?, max_devices = ?,
-        expires_at = ?, license_key = ?, status = ?, notes = ?, created_at = ?
-    WHERE id = ?
-  `).run(
-    appId,
-    clientId,
-    machineId,
-    planType,
-    maxDevices,
-    expiresAt,
-    licenseKey,
-    status,
-    notes,
-    issuedAt.toISOString(),
-    id,
-  );
+    db.prepare(`
+      UPDATE issued_licenses
+      SET app_id = ?, client_id = ?, machine_id = ?, plan_type = ?, max_devices = ?,
+          expires_at = ?, license_key = ?, status = ?, notes = ?, created_at = ?
+      WHERE id = ?
+    `).run(
+      appId,
+      clientId,
+      machineId,
+      planType,
+      maxDevices,
+      expiresAt,
+      licenseKey,
+      status,
+      notes,
+      issuedAt.toISOString(),
+      id,
+    );
+  })();
   res.json({
     license: {
       id,
@@ -627,7 +550,31 @@ app.post("/api/v1/verify", (req, res) => {
   res.json({ valid: true, app_code: appCode, machine_id: machineId, expires_at: license.expires_at });
 });
 
-app.use(express.static(path.join(__dirname, "public"), { index: "index.html" }));
+app.get("/api/health", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ status: "ok" });
+});
+
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
+
+app.use(express.static(path.join(__dirname, "public"), {
+  index: false,
+  maxAge: isProduction ? "1h" : 0,
+  setHeaders(res, filePath) {
+    if (filePath.endsWith(".html")) {
+      res.setHeader("Cache-Control", "no-cache");
+    } else if (/\.(?:css|js)$/.test(filePath)) {
+      res.setHeader("Cache-Control", isProduction ? "public, max-age=3600" : "no-cache");
+    }
+  }
+}));
+app.get(["/", "/index.html"], (req, res) => {
+  res.set("Cache-Control", "no-cache");
+  res.sendFile(path.join(__dirname, "public", "index.html"));
+});
 app.use("/api", (req, res) => res.status(404).json({ error: "Endpoint API tidak ditemukan." }));
 
 app.use((error, req, res, next) => {
@@ -641,7 +588,7 @@ app.use((error, req, res, next) => {
 
 const port = Number(process.env.PORT || 4000);
 const server = app.listen(port, "0.0.0.0", () => {
-  console.log(`License dashboard listening on http://0.0.0.0:${port}`);
+  console.log(`License dashboard listening on http://localhost:${port}`);
 });
 
 function shutdown() {

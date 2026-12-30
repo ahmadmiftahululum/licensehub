@@ -24,6 +24,25 @@ Buka `http://localhost:4000`. Dashboard memakai port `4000` secara default agar 
 
 Untuk pengembangan, gunakan `npm run dev`.
 
+Untuk pemeriksaan sebelum deploy, jalankan:
+
+```sh
+npm run check
+```
+
+Untuk menjalankan dengan Docker:
+
+```sh
+docker build -t license-hub .
+docker run --rm -p 4000:4000 \
+  -e ADMIN_USERNAME=admin \
+  -e ADMIN_PASSWORD='<password-kuat>' \
+  -e SESSION_SECRET='<secret-minimal-32-karakter>' \
+  -e DATABASE_PATH=/data/central_licenses.db \
+  -v license-hub-data:/data \
+  license-hub
+```
+
 ## Deploy di Railway
 
 Railway dapat menjalankan dashboard ini tanpa migrasi database, dengan SQLite pada persistent volume. Karena SQLite hanya aman untuk satu instance aplikasi, atur service agar berjalan dengan satu replica.

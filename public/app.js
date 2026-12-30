@@ -324,7 +324,7 @@ async function editLicense(id) {
         </div>
         <label>Machine ID<input name="machine_id" maxlength="200" value="${escapeHtml(license.machine_id)}" required></label>
         <label>License key<input id="edit-license-key" value="${escapeHtml(license.license_key)}" readonly>
-          <button type="button" id="copy-edit-license-key" class="text-button" style="justify-self:start">Salin license key</button>
+          <button type="button" id="copy-edit-license-key" class="text-button copy-key-button">Salin license key</button>
         </label>
         <div class="form-grid">
           <label>Paket lisensi<select id="edit-plan-select" name="plan_type" required>
