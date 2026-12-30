@@ -462,6 +462,18 @@ app.post("/api/licenses/:id/revoke", requireAdmin, requireCsrf, (req, res) => {
   res.json({ success: true });
 });
 
+app.post("/api/licenses/:id/reactivate", requireAdmin, requireCsrf, (req, res) => {
+  const id = parseId(req.params.id, "Lisensi");
+  const license = db.prepare("SELECT id, status, expires_at FROM issued_licenses WHERE id = ?").get(id);
+  if (!license) throw httpError(404, "Lisensi tidak ditemukan.");
+  if (license.status !== "REVOKED") throw httpError(409, "Lisensi belum dicabut.");
+  if (license.expires_at && new Date(license.expires_at).getTime() <= Date.now()) {
+    throw httpError(409, "Lisensi sudah kedaluwarsa. Perpanjang atau buat lisensi baru.");
+  }
+  db.prepare("UPDATE issued_licenses SET status = 'ACTIVE' WHERE id = ?").run(id);
+  res.json({ success: true });
+});
+
 app.post("/api/licenses/:id/renew", requireAdmin, requireCsrf, (req, res) => {
   const id = parseId(req.params.id, "Lisensi");
   const license = db.prepare(`
@@ -472,7 +484,6 @@ app.post("/api/licenses/:id/renew", requireAdmin, requireCsrf, (req, res) => {
     WHERE l.id = ?
   `).get(id);
   if (!license) throw httpError(404, "Lisensi tidak ditemukan.");
-  if (license.status === "REVOKED") throw httpError(409, "Lisensi yang dicabut tidak dapat diperpanjang.");
   const issuedAt = new Date();
   const base = license.expires_at && new Date(license.expires_at) > issuedAt ? new Date(license.expires_at) : issuedAt;
   const renewalPlan = validText(req.body.renewal_plan, "Paket lisensi", 20).toUpperCase();

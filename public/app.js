@@ -156,9 +156,14 @@ async function loadLicenses() {
 function renderLicenses() {
   const rows = state.licenses.map((license) => {
     const shortKey = license.license_key.slice(0, 12);
-    const renewButton = license.display_status === "REVOKED" ? "" :
-      `<button class="icon-button" data-action="renew-license" data-id="${license.id}" title="Perpanjang lisensi">Renew</button>`;
-    const revokeButton = license.display_status === "REVOKED" ? "" :
+    const isRevoked = license.display_status === "REVOKED";
+    const reactivateButton = isRevoked ?
+      `<button class="icon-button" data-action="reactivate-license" data-id="${license.id}" title="Aktifkan kembali lisensi">Aktifkan</button>` : "";
+    const copyButton = isRevoked ? "" :
+      `<button class="icon-button" data-action="copy-license" data-id="${license.id}" title="Salin license key">Salin</button>`;
+    const renewButton =
+      `<button class="icon-button" data-action="renew-license" data-id="${license.id}" title="${isRevoked ? "Perpanjang dan aktifkan kembali lisensi" : "Perpanjang lisensi"}">Renew</button>`;
+    const revokeButton = isRevoked ? "" :
       `<button class="icon-button danger" data-action="revoke-license" data-id="${license.id}" title="Cabut lisensi">Cabut</button>`;
     const deleteButton =
       `<button class="icon-button danger" data-action="delete-license" data-id="${license.id}" title="Hapus lisensi">Hapus</button>`;
@@ -169,7 +174,7 @@ function renderLicenses() {
       <td><span class="plan-pill">${escapeHtml(license.plan_type)}</span></td>
       <td>${formatDate(license.expires_at)}</td>
       <td>${statusBadge(license.display_status)}</td>
-      <td><div class="row-actions"><button class="icon-button" data-action="copy-license" data-id="${license.id}" title="Salin license key">Salin</button>${renewButton}${revokeButton}${deleteButton}</div></td>
+      <td><div class="row-actions">${copyButton}${reactivateButton}${renewButton}${revokeButton}${deleteButton}</div></td>
     </tr>`;
   });
   $("#license-rows").innerHTML = rows.join("");
@@ -518,6 +523,15 @@ async function revokeLicense(id) {
   } catch (error) { toast(error.message, true); }
 }
 
+async function reactivateLicense(id) {
+  if (!window.confirm("Aktifkan kembali lisensi ini? Key lama kembali dapat digunakan.")) return;
+  try {
+    await api(`/api/licenses/${id}/reactivate`, { method: "POST", body: "{}" });
+    await Promise.all([loadLicenses(), loadDashboard()]);
+    toast("Lisensi berhasil diaktifkan kembali.");
+  } catch (error) { toast(error.message, true); }
+}
+
 async function deleteLicense(id) {
   const license = state.licenses.find((item) => String(item.id) === String(id));
   if (!license) return;
@@ -577,6 +591,7 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "renew-license") handleRenew(id);
   if (action === "revoke-license") revokeLicense(id);
+  if (action === "reactivate-license") reactivateLicense(id);
   if (action === "delete-license") deleteLicense(id);
   if (action === "copy-license") copyLicense(id);
 });
