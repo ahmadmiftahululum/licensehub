@@ -567,6 +567,12 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
+app.get(["/favicon.ico", "/src/img/logo.ico"], (req, res) => {
+  const source = path.join(__dirname, "src", "img", "logo.ico");
+  res.set("Cache-Control", "public, max-age=86400");
+  res.sendFile(source);
+});
+
 app.use(express.static(path.join(__dirname, "public"), {
   index: false,
   maxAge: isProduction ? "1h" : 0,
