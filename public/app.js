@@ -454,26 +454,59 @@ function showGeneratedLicense(license, { title = "Lisensi berhasil dibuat", subt
 async function handleRenew(id) {
   const license = state.licenses.find((item) => String(item.id) === String(id));
   if (!license) return;
-  let body = {};
-  if (license.plan_type === "CUSTOM") {
-    const date = window.prompt("Masukkan tanggal kedaluwarsa baru (YYYY-MM-DD):");
-    if (!date) return;
-    const parsed = new Date(`${date}T23:59:59`);
-    if (Number.isNaN(parsed.getTime())) return toast("Format tanggal tidak valid.", true);
-    body.expires_at = parsed.toISOString();
-  }
-  try {
-    const result = await api(`/api/licenses/${id}/renew`, { method: "POST", body: JSON.stringify(body) });
-    await Promise.all([loadLicenses(), loadDashboard()]);
-    openModal(`<div class="modal-content">${modalHeader("Lisensi diperpanjang", "Salin dan kirim license key terbaru kepada pelanggan.")}
-      <div class="generated-key"><label>LICENSE KEY BARU</label><div class="key-value">${escapeHtml(result.license_key)}</div></div>
-      <p class="modal-note">Berlaku sampai: <strong>${formatDate(result.expires_at)}</strong>. Key sebelumnya tidak lagi berlaku.</p>
-      <div class="modal-actions"><button type="button" class="secondary-button modal-cancel">Tutup</button><button id="copy-renewed-key" class="button button-primary">Salin Key</button></div></div>`);
-    $("#copy-renewed-key").addEventListener("click", async () => {
-      await navigator.clipboard.writeText(result.license_key);
-      toast("License key baru berhasil disalin.");
-    });
-  } catch (error) { toast(error.message, true); }
+  const renewalPlan = license.plan_type === "CUSTOM" ? "CUSTOM" : license.plan_type;
+  openModal(`<div class="modal-content">${modalHeader("Perpanjang lisensi", "Atur durasi perpanjangan dari masa berlaku lisensi saat ini.")}
+    <form id="renew-license-form" class="stack-form" data-license-id="${license.id}">
+      <div class="form-grid">
+        <label>Paket lisensi
+          <select id="renew-plan-select" name="renewal_plan" required>
+            <option value="TRIAL" ${renewalPlan === "TRIAL" ? "selected" : ""}>Trial — 14 hari</option>
+            <option value="MONTHLY" ${renewalPlan === "MONTHLY" ? "selected" : ""}>Bulanan — 1 bulan</option>
+            <option value="YEARLY" ${renewalPlan === "YEARLY" ? "selected" : ""}>Tahunan — 1 tahun</option>
+            <option value="CUSTOM" ${renewalPlan === "CUSTOM" ? "selected" : ""}>Custom tanggal</option>
+            <option value="LIFETIME" ${renewalPlan === "LIFETIME" ? "selected" : ""}>Lifetime</option>
+          </select>
+        </label>
+        <label id="renew-custom-expiry-label" class="${renewalPlan === "CUSTOM" ? "" : "is-hidden"}">Tanggal kedaluwarsa baru
+          <input name="expires_at" type="datetime-local" ${renewalPlan === "CUSTOM" ? "required" : ""}>
+        </label>
+      </div>
+      <p class="modal-note">Masa berlaku baru dihitung dari tanggal lisensi terakhir. Jika lisensi sudah kedaluwarsa, perhitungan dimulai dari hari ini.</p>
+      <p id="modal-error" class="form-error" role="alert"></p>
+      <div class="modal-actions"><button type="button" class="secondary-button modal-cancel">Batal</button><button type="submit" class="button button-primary">Perpanjang lisensi</button></div>
+    </form></div>`);
+  $("#renew-plan-select").addEventListener("change", (event) => {
+    const custom = event.target.value === "CUSTOM";
+    $("#renew-custom-expiry-label").classList.toggle("is-hidden", !custom);
+    $('input[name="expires_at"]').required = custom;
+  });
+  $("#renew-license-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const body = Object.fromEntries(new FormData(form).entries());
+    try {
+      if (body.renewal_plan === "CUSTOM") {
+        const expiry = new Date(body.expires_at);
+        if (Number.isNaN(expiry.getTime())) throw new Error("Tanggal kedaluwarsa tidak valid.");
+        body.expires_at = expiry.toISOString();
+      }
+      const result = await api(`/api/licenses/${form.dataset.licenseId}/renew`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      await Promise.all([loadLicenses(), loadDashboard()]);
+      openModal(`<div class="modal-content">${modalHeader("Lisensi diperpanjang", "Salin dan kirim license key terbaru kepada pelanggan.")}
+        <div class="generated-key"><label>LICENSE KEY BARU</label><div class="key-value">${escapeHtml(result.license_key)}</div></div>
+        <p class="modal-note">Berlaku sampai: <strong>${formatDate(result.expires_at)}</strong>. Key sebelumnya tidak lagi berlaku.</p>
+        <div class="modal-actions"><button type="button" class="secondary-button modal-cancel">Tutup</button><button id="copy-renewed-key" class="button button-primary">Salin Key</button></div></div>`);
+      $("#copy-renewed-key").addEventListener("click", async () => {
+        await navigator.clipboard.writeText(result.license_key);
+        toast("License key baru berhasil disalin.");
+      });
+    } catch (error) {
+      $("#modal-error").textContent = error.message;
+    }
+  });
 }
 
 async function revokeLicense(id) {

@@ -475,22 +475,18 @@ app.post("/api/licenses/:id/renew", requireAdmin, requireCsrf, (req, res) => {
   if (license.status === "REVOKED") throw httpError(409, "Lisensi yang dicabut tidak dapat diperpanjang.");
   const issuedAt = new Date();
   const base = license.expires_at && new Date(license.expires_at) > issuedAt ? new Date(license.expires_at) : issuedAt;
-  let expiresAt;
-  if (license.plan_type === "LIFETIME") {
-    expiresAt = null;
-  } else if (license.plan_type === "CUSTOM") {
-    const requested = new Date(req.body.expires_at);
-    if (!req.body.expires_at || Number.isNaN(requested.getTime()) || requested <= issuedAt) {
-      throw httpError(400, "Masukkan tanggal kedaluwarsa baru di masa depan.");
-    }
-    expiresAt = requested.toISOString();
-  } else if (license.plan_type === "TRIAL") {
-    expiresAt = new Date(base.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
-  } else if (license.plan_type === "MONTHLY") {
-    expiresAt = addCalendarDuration(base, 1).toISOString();
-  } else {
-    expiresAt = addCalendarDuration(base, 0, 1).toISOString();
-  }
+  const renewalPlan = validText(req.body.renewal_plan, "Paket lisensi", 20).toUpperCase();
+  const expiresAt = renewalPlan === "TRIAL"
+    ? new Date(base.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString()
+    : renewalPlan === "MONTHLY"
+      ? addCalendarDuration(base, 1).toISOString()
+      : renewalPlan === "YEARLY"
+        ? addCalendarDuration(base, 0, 1).toISOString()
+        : renewalPlan === "CUSTOM"
+          ? getExpiry("CUSTOM", req.body.expires_at, issuedAt)
+          : renewalPlan === "LIFETIME"
+            ? null
+            : (() => { throw httpError(400, "Paket lisensi renewal tidak valid."); })();
   const payload = {
     app_code: license.app_code,
     machine_id: license.machine_id,
