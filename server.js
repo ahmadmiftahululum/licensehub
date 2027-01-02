@@ -1,14 +1,14 @@
 require("dotenv").config();
 
 const crypto = require("node:crypto");
-const fs = require("node:fs");
 const path = require("node:path");
 const express = require("express");
+require("express-async-errors");
 const session = require("express-session");
 const helmet = require("helmet");
 const { rateLimit } = require("express-rate-limit");
 const { openDatabase } = require("./src/database");
-const { SQLiteSessionStore } = require("./src/session-store");
+const { PostgresSessionStore } = require("./src/session-store");
 const { addCalendarDuration, getExpiry, createLicenseKey, licenseStatus } = require("./src/license");
 
 const requiredEnv = ["ADMIN_USERNAME", "ADMIN_PASSWORD", "SESSION_SECRET"];
@@ -21,9 +21,13 @@ if (process.env.SESSION_SECRET.length < 32) {
 }
 
 const app = express();
-const dbFile = process.env.DATABASE_PATH || process.env.DB_PATH || "./central_licenses.db";
-fs.mkdirSync(path.dirname(path.resolve(dbFile)), { recursive: true });
-const db = openDatabase(dbFile);
+const databaseUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+if (!databaseUrl) throw new Error("Missing required environment variable: DATABASE_URL");
+let db;
+const databaseReady = openDatabase(databaseUrl).then((openedDatabase) => {
+  db = openedDatabase;
+  return openedDatabase;
+});
 const isProduction = process.env.NODE_ENV === "production";
 
 app.set("trust proxy", isProduction ? 1 : false);
@@ -45,13 +49,26 @@ app.use(helmet({
   }
 }));
 app.use(express.json({ limit: "32kb" }));
+app.use(async (req, res, next) => {
+  try {
+    await databaseReady;
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
+
+const sessionStore = new PostgresSessionStore(databaseReady);
+sessionStore.initialize().catch((error) => {
+  console.error("Failed to initialize PostgreSQL session store:", error);
+});
 app.use(
   session({
     name: "license_dashboard_session",
     secret: process.env.SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
-    store: new SQLiteSessionStore(db),
+    store: sessionStore,
     cookie: {
       httpOnly: true,
       sameSite: "strict",
@@ -136,11 +153,11 @@ function parseId(value, label = "ID") {
   return id;
 }
 
-app.get("/api/auth/session", ensureCsrf, (req, res) => {
+app.get("/api/auth/session", ensureCsrf, async (req, res) => {
   res.json({ authenticated: Boolean(req.session.admin), csrfToken: req.session.csrfToken });
 });
 
-app.post("/api/auth/login", ensureCsrf, requireCsrf, (req, res) => {
+app.post("/api/auth/login", ensureCsrf, requireCsrf, async (req, res) => {
   const username = typeof req.body.username === "string" ? req.body.username : "";
   const password = typeof req.body.password === "string" ? req.body.password : "";
   if (!safeEqual(username, process.env.ADMIN_USERNAME) || !safeEqual(password, process.env.ADMIN_PASSWORD)) {
@@ -154,7 +171,7 @@ app.post("/api/auth/login", ensureCsrf, requireCsrf, (req, res) => {
   });
 });
 
-app.post("/api/auth/logout", requireAdmin, requireCsrf, (req, res, next) => {
+app.post("/api/auth/logout", requireAdmin, requireCsrf, async (req, res, next) => {
   req.session.destroy((error) => {
     if (error) return next(error);
     res.clearCookie("license_dashboard_session");
@@ -162,13 +179,13 @@ app.post("/api/auth/logout", requireAdmin, requireCsrf, (req, res, next) => {
   });
 });
 
-app.get("/api/dashboard", requireAdmin, (req, res) => {
+app.get("/api/dashboard", requireAdmin, async (req, res) => {
   const appId = req.query.appId ? parseId(req.query.appId, "Aplikasi") : null;
   const licenseFilter = appId ? "WHERE app_id = ?" : "";
   const args = appId ? [appId] : [];
   const now = new Date().toISOString();
   const soon = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
-  const licenseStats = db.prepare(`
+  const licenseStats = await db.prepare(`
     SELECT
       SUM(CASE WHEN status = 'ACTIVE' AND (expires_at IS NULL OR expires_at > ?) THEN 1 ELSE 0 END) AS active,
       SUM(CASE WHEN status = 'ACTIVE' AND expires_at > ? AND expires_at <= ? THEN 1 ELSE 0 END) AS expiring,
@@ -177,17 +194,17 @@ app.get("/api/dashboard", requireAdmin, (req, res) => {
   `).get(now, now, soon, now, ...args);
   res.json({
     stats: {
-      applications: db.prepare("SELECT COUNT(*) AS count FROM applications").get().count,
-      clients: db.prepare("SELECT COUNT(*) AS count FROM clients").get().count,
-      activeLicenses: licenseStats.active || 0,
-      expiringLicenses: licenseStats.expiring || 0,
-      expiredLicenses: licenseStats.expired || 0
+      applications: Number((await db.prepare("SELECT COUNT(*) AS count FROM applications").get()).count),
+      clients: Number((await db.prepare("SELECT COUNT(*) AS count FROM clients").get()).count),
+      activeLicenses: Number(licenseStats.active || 0),
+      expiringLicenses: Number(licenseStats.expiring || 0),
+      expiredLicenses: Number(licenseStats.expired || 0)
     }
   });
 });
 
-app.get("/api/apps", requireAdmin, (req, res) => {
-  const applications = db.prepare(`
+app.get("/api/apps", requireAdmin, async (req, res) => {
+  const applications = await db.prepare(`
     SELECT a.id, a.app_code, a.app_name, a.description, a.is_active, a.created_at,
       COUNT(l.id) AS license_count
     FROM applications a
@@ -198,7 +215,7 @@ app.get("/api/apps", requireAdmin, (req, res) => {
   res.json({ applications });
 });
 
-app.post("/api/apps", requireAdmin, requireCsrf, (req, res) => {
+app.post("/api/apps", requireAdmin, requireCsrf, async (req, res) => {
   const appCode = validText(req.body.app_code, "Kode aplikasi", 60).toUpperCase();
   if (!/^[A-Z][A-Z0-9_]*$/.test(appCode)) {
     throw httpError(400, "Kode aplikasi harus berupa huruf kapital, angka, atau garis bawah.");
@@ -207,53 +224,53 @@ app.post("/api/apps", requireAdmin, requireCsrf, (req, res) => {
   const description = optionalText(req.body.description, "Deskripsi");
   const secret = crypto.randomBytes(32).toString("hex");
   try {
-    const result = db.prepare(`
+    const result = await db.prepare(`
       INSERT INTO applications (app_code, app_name, app_secret, description)
       VALUES (?, ?, ?, ?)
     `).run(appCode, appName, secret, description);
-    res.status(201).json({ application: db.prepare("SELECT id, app_code, app_name, description, is_active FROM applications WHERE id = ?").get(result.lastInsertRowid) });
+    res.status(201).json({ application: await db.prepare("SELECT id, app_code, app_name, description, is_active FROM applications WHERE id = ?").get(result.lastInsertRowid) });
   } catch (error) {
-    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") throw httpError(409, "Kode aplikasi sudah digunakan.");
+    if (error.code === "23505") throw httpError(409, "Kode aplikasi sudah digunakan.");
     throw error;
   }
 });
 
-app.patch("/api/apps/:id", requireAdmin, requireCsrf, (req, res) => {
+app.patch("/api/apps/:id", requireAdmin, requireCsrf, async (req, res) => {
   const id = parseId(req.params.id, "Aplikasi");
-  const current = db.prepare("SELECT * FROM applications WHERE id = ?").get(id);
+  const current = await db.prepare("SELECT * FROM applications WHERE id = ?").get(id);
   if (!current) throw httpError(404, "Aplikasi tidak ditemukan.");
   const appName = req.body.app_name === undefined ? current.app_name : validText(req.body.app_name, "Nama aplikasi", 120);
   const description = req.body.description === undefined ? current.description : optionalText(req.body.description, "Deskripsi");
   const isActive = req.body.is_active === undefined ? current.is_active : Number(req.body.is_active);
   if (![0, 1].includes(isActive)) throw httpError(400, "Status aplikasi tidak valid.");
-  db.prepare("UPDATE applications SET app_name = ?, description = ?, is_active = ? WHERE id = ?")
+  await db.prepare("UPDATE applications SET app_name = ?, description = ?, is_active = ? WHERE id = ?")
     .run(appName, description, isActive, id);
   res.json({ success: true });
 });
 
-app.delete("/api/apps/:id", requireAdmin, requireCsrf, (req, res) => {
+app.delete("/api/apps/:id", requireAdmin, requireCsrf, async (req, res) => {
   const id = parseId(req.params.id, "Aplikasi");
-  const application = db.prepare("SELECT id FROM applications WHERE id = ?").get(id);
+  const application = await db.prepare("SELECT id FROM applications WHERE id = ?").get(id);
   if (!application) throw httpError(404, "Aplikasi tidak ditemukan.");
-  const licenseCount = db.prepare("SELECT COUNT(*) AS count FROM issued_licenses WHERE app_id = ?").get(id).count;
+  const licenseCount = (await db.prepare("SELECT COUNT(*) AS count FROM issued_licenses WHERE app_id = ?").get(id)).count;
   if (licenseCount) throw httpError(409, "Aplikasi masih memiliki lisensi dan tidak dapat dihapus.");
-  db.prepare("DELETE FROM applications WHERE id = ?").run(id);
+  await db.prepare("DELETE FROM applications WHERE id = ?").run(id);
   res.json({ success: true });
 });
 
-app.get("/api/apps/:id/config", requireAdmin, (req, res) => {
+app.get("/api/apps/:id/config", requireAdmin, async (req, res) => {
   const id = parseId(req.params.id, "Aplikasi");
-  const application = db.prepare("SELECT app_code, app_secret FROM applications WHERE id = ?").get(id);
+  const application = await db.prepare("SELECT app_code, app_secret FROM applications WHERE id = ?").get(id);
   if (!application) throw httpError(404, "Aplikasi tidak ditemukan.");
   res.set("Cache-Control", "no-store");
   res.json({ snippet: `APP_CODE=${application.app_code}\nAPP_SECRET=${application.app_secret}` });
 });
 
-app.get("/api/clients", requireAdmin, (req, res) => {
-  res.json({ clients: db.prepare("SELECT id, client_name, pic_name, no_wa, alamat FROM clients ORDER BY client_name COLLATE NOCASE").all() });
+app.get("/api/clients", requireAdmin, async (req, res) => {
+  res.json({ clients: await db.prepare("SELECT id, client_name, pic_name, no_wa, alamat FROM clients ORDER BY client_name COLLATE NOCASE").all() });
 });
 
-app.get("/api/licenses", requireAdmin, (req, res) => {
+app.get("/api/licenses", requireAdmin, async (req, res) => {
   const filters = [];
   const args = [];
   const limit = req.query.limit === undefined ? 500 : Number(req.query.limit);
@@ -282,7 +299,7 @@ app.get("/api/licenses", requireAdmin, (req, res) => {
     args.push(search, search);
   }
   const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
-  const licenses = db.prepare(`
+  const licenses = (await db.prepare(`
     SELECT l.id, l.app_id, l.client_id, l.machine_id, l.plan_type, l.max_devices,
       l.expires_at, l.license_key, l.status, l.notes, l.created_at,
       a.app_code, a.app_name, c.client_name, c.no_wa
@@ -292,28 +309,28 @@ app.get("/api/licenses", requireAdmin, (req, res) => {
     ${where}
     ORDER BY l.created_at DESC
     LIMIT ?
-  `).all(...args, limit).map((license) => ({ ...license, display_status: licenseStatus(license) }));
+  `).all(...args, limit)).map((license) => ({ ...license, display_status: licenseStatus(license) }));
   res.json({ licenses });
 });
 
-app.post("/api/clients", requireAdmin, requireCsrf, (req, res) => {
+app.post("/api/clients", requireAdmin, requireCsrf, async (req, res) => {
   const clientName = validText(req.body.client_name, "Nama pelanggan", 160);
   const picName = optionalText(req.body.pic_name, "Nama PIC", 120);
   const noWa = optionalText(req.body.no_wa, "Nomor WhatsApp", 40);
   const alamat = optionalText(req.body.alamat, "Alamat", 500);
-  const result = db.prepare(`
+  const result = await db.prepare(`
     INSERT INTO clients (client_name, pic_name, no_wa, alamat)
     VALUES (?, ?, ?, ?)
   `).run(clientName, picName, noWa, alamat);
-  res.status(201).json({ client: db.prepare("SELECT id, client_name, pic_name, no_wa, alamat FROM clients WHERE id = ?").get(result.lastInsertRowid) });
+  res.status(201).json({ client: await db.prepare("SELECT id, client_name, pic_name, no_wa, alamat FROM clients WHERE id = ?").get(result.lastInsertRowid) });
 });
 
-app.post("/api/licenses", requireAdmin, requireCsrf, (req, res) => {
+app.post("/api/licenses", requireAdmin, requireCsrf, async (req, res) => {
   const appId = parseId(req.body.app_id, "Aplikasi");
-  const application = db.prepare("SELECT id, app_code, app_secret, is_active FROM applications WHERE id = ?").get(appId);
+  const application = await db.prepare("SELECT id, app_code, app_secret, is_active FROM applications WHERE id = ?").get(appId);
   if (!application || !application.is_active) throw httpError(400, "Aplikasi tidak ditemukan atau sedang nonaktif.");
   const clientId = parseId(req.body.client_id, "Pelanggan");
-  const client = db.prepare("SELECT id, client_name, no_wa FROM clients WHERE id = ?").get(clientId);
+  const client = await db.prepare("SELECT id, client_name, no_wa FROM clients WHERE id = ?").get(clientId);
   if (!client) throw httpError(400, "Pelanggan tidak ditemukan.");
   const machineId = validText(req.body.machine_id, "Machine ID", 200);
   const planType = validText(req.body.plan_type, "Paket", 20).toUpperCase();
@@ -333,17 +350,17 @@ app.post("/api/licenses", requireAdmin, requireCsrf, (req, res) => {
     expires_at: expiresAt
   };
   const licenseKey = createLicenseKey(payload, application.app_secret);
-  const result = db.transaction(() => db.prepare(`
+  const result = await db.transaction(async (transactionDatabase) => transactionDatabase.prepare(`
       INSERT INTO issued_licenses
         (app_id, client_id, machine_id, plan_type, max_devices, expires_at, license_key, status, notes, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
-    `).run(appId, clientId, machineId, planType, maxDevices, expiresAt, licenseKey, optionalText(req.body.notes, "Catatan"), issuedAt.toISOString()))();
+    `).run(appId, clientId, machineId, planType, maxDevices, expiresAt, licenseKey, optionalText(req.body.notes, "Catatan"), issuedAt.toISOString()));
   res.status(201).json({
     license: {
       id: result.lastInsertRowid,
       license_key: licenseKey,
       app_code: application.app_code,
-      app_name: db.prepare("SELECT app_name FROM applications WHERE id = ?").get(appId).app_name,
+      app_name: (await db.prepare("SELECT app_name FROM applications WHERE id = ?").get(appId)).app_name,
       client_name: client.client_name,
       no_wa: client.no_wa,
       machine_id: machineId,
@@ -353,9 +370,9 @@ app.post("/api/licenses", requireAdmin, requireCsrf, (req, res) => {
   });
 });
 
-app.patch("/api/licenses/:id", requireAdmin, requireCsrf, (req, res) => {
+app.patch("/api/licenses/:id", requireAdmin, requireCsrf, async (req, res) => {
   const id = parseId(req.params.id, "Lisensi");
-  const license = db.prepare(`
+  const license = await db.prepare(`
     SELECT l.*, a.app_secret, c.client_name
     FROM issued_licenses l
     JOIN applications a ON a.id = l.app_id
@@ -368,12 +385,12 @@ app.patch("/api/licenses/:id", requireAdmin, requireCsrf, (req, res) => {
   }
 
   const appId = parseId(req.body.app_id, "Aplikasi");
-  const application = db.prepare("SELECT id, app_code, app_secret, is_active FROM applications WHERE id = ?").get(appId);
+  const application = await db.prepare("SELECT id, app_code, app_secret, is_active FROM applications WHERE id = ?").get(appId);
   if (!application || (!application.is_active && application.id !== license.app_id)) {
     throw httpError(400, "Aplikasi tidak ditemukan atau sedang nonaktif.");
   }
   const clientId = parseId(req.body.client_id, "Pelanggan");
-  const client = db.prepare("SELECT id, client_name, no_wa FROM clients WHERE id = ?").get(clientId);
+  const client = await db.prepare("SELECT id, client_name, no_wa FROM clients WHERE id = ?").get(clientId);
   if (!client) throw httpError(400, "Pelanggan tidak ditemukan.");
   const clientName = validText(req.body.client_name, "Nama pelanggan", 160);
   const picName = optionalText(req.body.pic_name, "Nama PIC", 120);
@@ -407,14 +424,14 @@ app.patch("/api/licenses/:id", requireAdmin, requireCsrf, (req, res) => {
   const licenseKey = createLicenseKey(payload, application.app_secret);
   const notes = optionalText(req.body.notes, "Catatan");
 
-  db.transaction(() => {
-    db.prepare(`
+  await db.transaction(async (transactionDatabase) => {
+    await transactionDatabase.prepare(`
       UPDATE clients
       SET client_name = ?, pic_name = ?, no_wa = ?, alamat = ?
       WHERE id = ?
     `).run(clientName, picName, noWa, alamat, clientId);
 
-    db.prepare(`
+    await transactionDatabase.prepare(`
       UPDATE issued_licenses
       SET app_id = ?, client_id = ?, machine_id = ?, plan_type = ?, max_devices = ?,
           expires_at = ?, license_key = ?, status = ?, notes = ?, created_at = ?
@@ -432,13 +449,13 @@ app.patch("/api/licenses/:id", requireAdmin, requireCsrf, (req, res) => {
       issuedAt.toISOString(),
       id,
     );
-  })();
+  });
   res.json({
     license: {
       id,
       license_key: licenseKey,
       app_code: application.app_code,
-      app_name: db.prepare("SELECT app_name FROM applications WHERE id = ?").get(appId).app_name,
+      app_name: (await db.prepare("SELECT app_name FROM applications WHERE id = ?").get(appId)).app_name,
       client_name: clientName,
       no_wa: noWa,
       machine_id: machineId,
@@ -448,35 +465,35 @@ app.patch("/api/licenses/:id", requireAdmin, requireCsrf, (req, res) => {
   });
 });
 
-app.delete("/api/licenses/:id", requireAdmin, requireCsrf, (req, res) => {
+app.delete("/api/licenses/:id", requireAdmin, requireCsrf, async (req, res) => {
   const id = parseId(req.params.id, "Lisensi");
-  const result = db.prepare("DELETE FROM issued_licenses WHERE id = ?").run(id);
+  const result = await db.prepare("DELETE FROM issued_licenses WHERE id = ?").run(id);
   if (!result.changes) throw httpError(404, "Lisensi tidak ditemukan.");
   res.json({ success: true });
 });
 
-app.post("/api/licenses/:id/revoke", requireAdmin, requireCsrf, (req, res) => {
+app.post("/api/licenses/:id/revoke", requireAdmin, requireCsrf, async (req, res) => {
   const id = parseId(req.params.id, "Lisensi");
-  const result = db.prepare("UPDATE issued_licenses SET status = 'REVOKED' WHERE id = ? AND status != 'REVOKED'").run(id);
+  const result = await db.prepare("UPDATE issued_licenses SET status = 'REVOKED' WHERE id = ? AND status != 'REVOKED'").run(id);
   if (!result.changes) throw httpError(404, "Lisensi tidak ditemukan atau sudah dicabut.");
   res.json({ success: true });
 });
 
-app.post("/api/licenses/:id/reactivate", requireAdmin, requireCsrf, (req, res) => {
+app.post("/api/licenses/:id/reactivate", requireAdmin, requireCsrf, async (req, res) => {
   const id = parseId(req.params.id, "Lisensi");
-  const license = db.prepare("SELECT id, status, expires_at FROM issued_licenses WHERE id = ?").get(id);
+  const license = await db.prepare("SELECT id, status, expires_at FROM issued_licenses WHERE id = ?").get(id);
   if (!license) throw httpError(404, "Lisensi tidak ditemukan.");
   if (license.status !== "REVOKED") throw httpError(409, "Lisensi belum dicabut.");
   if (license.expires_at && new Date(license.expires_at).getTime() <= Date.now()) {
     throw httpError(409, "Lisensi sudah kedaluwarsa. Perpanjang atau buat lisensi baru.");
   }
-  db.prepare("UPDATE issued_licenses SET status = 'ACTIVE' WHERE id = ?").run(id);
+  await db.prepare("UPDATE issued_licenses SET status = 'ACTIVE' WHERE id = ?").run(id);
   res.json({ success: true });
 });
 
-app.post("/api/licenses/:id/renew", requireAdmin, requireCsrf, (req, res) => {
+app.post("/api/licenses/:id/renew", requireAdmin, requireCsrf, async (req, res) => {
   const id = parseId(req.params.id, "Lisensi");
-  const license = db.prepare(`
+  const license = await db.prepare(`
     SELECT l.*, a.app_code, a.app_secret, c.client_name, c.no_wa
     FROM issued_licenses l
     JOIN applications a ON a.id = l.app_id
@@ -508,14 +525,14 @@ app.post("/api/licenses/:id/renew", requireAdmin, requireCsrf, (req, res) => {
     expires_at: expiresAt
   };
   const licenseKey = createLicenseKey(payload, license.app_secret);
-  db.prepare(`
+  await db.prepare(`
     UPDATE issued_licenses SET expires_at = ?, license_key = ?, status = 'ACTIVE', created_at = ?
     WHERE id = ?
   `).run(expiresAt, licenseKey, issuedAt.toISOString(), id);
   res.json({ success: true, expires_at: expiresAt, license_key: licenseKey });
 });
 
-app.post("/api/v1/verify", (req, res) => {
+app.post("/api/v1/verify", async (req, res) => {
   const { app_code: appCode, machine_id: machineId, license_key: licenseKey } = req.body || {};
   if (typeof appCode !== "string" || typeof machineId !== "string" || typeof licenseKey !== "string") {
     return res.status(400).json({ valid: false, reason: "invalid_request" });
@@ -530,11 +547,11 @@ app.post("/api/v1/verify", (req, res) => {
   } catch {
     return res.json({ valid: false, reason: "invalid_license" });
   }
-  const application = db.prepare("SELECT id, app_secret FROM applications WHERE app_code = ? AND is_active = 1").get(appCode);
+  const application = await db.prepare("SELECT id, app_secret FROM applications WHERE app_code = ? AND is_active = 1").get(appCode);
   if (!application || payload.app_code !== appCode) return res.json({ valid: false, reason: "app_mismatch" });
   const expectedSignature = crypto.createHmac("sha256", application.app_secret).update(parts[0]).digest("base64url");
   if (!safeEqual(parts[1], expectedSignature)) return res.json({ valid: false, reason: "invalid_signature" });
-  const license = db.prepare(`
+  const license = await db.prepare(`
     SELECT l.*, c.client_name, a.app_code
     FROM issued_licenses l
     JOIN clients c ON c.id = l.client_id
@@ -551,13 +568,13 @@ app.post("/api/v1/verify", (req, res) => {
   const status = licenseStatus(license);
   if (status === "REVOKED") return res.json({ valid: false, reason: "revoked" });
   if (status === "EXPIRED") {
-    db.prepare("UPDATE issued_licenses SET status = 'EXPIRED' WHERE id = ? AND status = 'ACTIVE'").run(license.id);
+    await db.prepare("UPDATE issued_licenses SET status = 'EXPIRED' WHERE id = ? AND status = 'ACTIVE'").run(license.id);
     return res.json({ valid: false, reason: "expired" });
   }
   res.json({ valid: true, app_code: appCode, machine_id: machineId, expires_at: license.expires_at });
 });
 
-app.get("/api/health", (req, res) => {
+app.get("/api/health", async (req, res) => {
   res.set("Cache-Control", "no-store");
   res.json({ status: "ok" });
 });
@@ -567,7 +584,7 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
-app.get(["/favicon.ico", "/src/img/logo.ico"], (req, res) => {
+app.get(["/favicon.ico", "/src/img/logo.ico"], async (req, res) => {
   const source = path.join(__dirname, "src", "img", "logo.ico");
   res.set("Cache-Control", "public, max-age=86400");
   res.sendFile(source);
@@ -584,7 +601,7 @@ app.use(express.static(path.join(__dirname, "public"), {
     }
   }
 }));
-app.get(["/", "/index.html"], (req, res) => {
+app.get(["/", "/index.html"], async (req, res) => {
   res.set("Cache-Control", "no-cache");
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
@@ -592,23 +609,27 @@ app.use("/api", (req, res) => res.status(404).json({ error: "Endpoint API tidak 
 
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
-  if (error.code === "SQLITE_CONSTRAINT_FOREIGNKEY") {
+  if (error.code === "23503") {
     return res.status(409).json({ error: "Data masih digunakan dan tidak dapat dihapus." });
   }
   console.error(error);
   res.status(error.status || 500).json({ error: error.status ? error.message : "Terjadi kesalahan pada server." });
 });
 
-const port = Number(process.env.PORT || 4000);
-const server = app.listen(port, "0.0.0.0", () => {
-  console.log(`License dashboard listening on http://localhost:${port}`);
-});
-
-function shutdown() {
-  server.close(() => {
-    db.close();
-    process.exit(0);
+if (require.main === module) {
+  const port = Number(process.env.PORT || 4000);
+  const server = app.listen(port, "0.0.0.0", () => {
+    console.log(`License dashboard listening on http://localhost:${port}`);
   });
+
+  function shutdown() {
+    server.close(async () => {
+      await databaseReady.then((database) => database.close());
+      process.exit(0);
+    });
+  }
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 }
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+
+module.exports = app;

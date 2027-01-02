@@ -43,7 +43,36 @@ docker run --rm -p 4000:4000 \
   license-hub
 ```
 
-## Deploy di Railway
+## Deploy di Vercel
+
+Program ini sudah disiapkan untuk Express serverless pada Vercel dan PostgreSQL managed.
+
+1. Buat database PostgreSQL managed (direkomendasikan Neon).
+2. Simpan `DATABASE_URL` pada environment Vercel sebagai secret.
+3. Tambahkan environment variables berikut:
+
+   ```env
+   NODE_ENV=production
+   DATABASE_URL=postgresql://...
+   ADMIN_USERNAME=<username-admin>
+   ADMIN_PASSWORD=<password-admin-kuat>
+   SESSION_SECRET=<secret-acak-minimal-32-karakter>
+   ```
+
+4. Import repository pada Vercel dan pilih branch `feat/vercel`.
+5. Jangan mengatur `DATABASE_PATH`; konfigurasi SQLite lama tidak dipakai.
+6. Jika data Railway perlu dipertahankan, jalankan migrasi dari salinan SQLite ke PostgreSQL:
+
+   ```sh
+   DATABASE_URL='<postgres-url-neon>' SQLITE_PATH='/path/ke/central_licenses.db' npm run migrate:postgres
+   ```
+
+   Database PostgreSQL tujuan harus kosong. Script membuat schema, menyalin aplikasi, pelanggan, lisensi, dan urutan ID.
+7. Deploy, lalu uji login, sesi, CRUD lisensi, dan endpoint `/api/v1/verify`.
+
+Catatan: Vercel tidak menyediakan filesystem persistent untuk SQLite. Semua data dan sesi admin sekarang disimpan di PostgreSQL.
+
+## Deploy lama di Railway
 
 Railway dapat menjalankan dashboard ini tanpa migrasi database, dengan SQLite pada persistent volume. Karena SQLite hanya aman untuk satu instance aplikasi, atur service agar berjalan dengan satu replica.
 
